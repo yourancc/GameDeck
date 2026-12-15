@@ -12,15 +12,19 @@ const { GIFEncoder, quantize, applyPalette } = require('gifenc');
 const jpeg = require('jpeg-js');
 
 const ROOT = path.join(__dirname, '..');
-const SRC = path.join(ROOT, 'data', 'demo-src');
-const OUT_DIR = path.join(ROOT, 'docs');
-const OUT = path.join(OUT_DIR, 'demo.gif');
-
 const args = process.argv.slice(2);
 const pick = (name, def) => {
   const i = args.indexOf('--' + name);
   return i >= 0 ? Number(args[i + 1]) : def;
 };
+const argOf = (name, def) => {
+  const hit = args.find((a) => a.startsWith('--' + name + '='));
+  return hit ? hit.split('=').slice(1).join('=') : def;
+};
+// 录制时若用 GAMEDECK_HOME 指向了数据副本，帧也在副本里
+const SRC = argOf('src', path.join(ROOT, 'data', 'demo-src'));
+const OUT_DIR = path.join(ROOT, 'docs');
+const OUT = path.join(OUT_DIR, 'demo.gif');
 const OUT_W = pick('w', 1000);
 const FPS = pick('fps', 8);
 
@@ -58,10 +62,10 @@ function main() {
   const files = fs.readdirSync(SRC).filter((f) => /^f\d+\.jpg$/.test(f)).sort();
   if (!files.length) { console.error('帧目录是空的'); process.exit(1); }
 
-  // 录制是 110ms/帧，按目标 fps 抽帧
+  // 录制是 110ms/帧，按目标 fps 抽帧；delay 必须跟着抽帧间隔走，否则动图会快进
   const step = Math.max(1, Math.round((1000 / FPS) / 110));
   const picked = files.filter((_, i) => i % step === 0);
-  const delay = Math.round(1000 / FPS);
+  const delay = step * 110;
 
   const first = jpeg.decode(fs.readFileSync(path.join(SRC, picked[0])), { useTArray: true });
   const SW = first.width;

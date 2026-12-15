@@ -172,7 +172,21 @@ function createWindow() {
           }, 110);
 
           try {
-            await wait(900);                                   // 首屏缩略图就位
+            await wait(1000);                                  // 首屏缩略图就位
+            // ① 批量拖拽入库（放在演示最前面）：先摆遮罩，再真走一遍 dropPaths
+            const demoDrop = (process.env.GAMEDECK_DEMO_DROP || '').split(';').map((s) => s.trim()).filter(Boolean);
+            if (demoDrop.length) {
+              await wc.executeJavaScript(`__gd.dragDepth = 1; __gd.dragging = true; __gd.dropCount = ${demoDrop.length}; void 0;`);
+              await wait(2200);                                  // 遮罩停住：松手加入 N 个
+              const info = await wc.executeJavaScript(`(async () => {
+                const r = await window.gamedeck.game.dropPaths(${JSON.stringify(demoDrop)}, []);
+                __gd.dragDepth = 0; __gd.dragging = false; __gd.dropCount = 0;
+                return JSON.stringify(r).slice(0, 300);
+              })();`);
+              console.log('[demo] drop ->', info);
+              await wait(1900);                                  // 新卡片 + 数量变成 64
+              await move('.card', 0); await wait(900);
+            }
             await move('.card', 0); await wait(600);           // hover 出红键
 
             for (let i = 0; i < 5; i++) { wheel(320, 2); await wait(140); }   // 往下滚
