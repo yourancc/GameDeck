@@ -4,6 +4,10 @@
 
 网易云音乐风格的桌面游戏管理器：封面墙、一键启动、分类筛选、一键删除、CLI/SKILL 添加。界面支持简体中文 / English（设置 → 语言，立即生效）。
 
+![GameDeck 操作演示：封面墙滚动、选中、分类筛选、游戏详情、列表视图、中英切换](docs/demo.gif)
+
+<sub>动图是本机真实录制的操作流（封面墙 → 分类 → 详情 → 列表 → 切换语言），不是示意图。重新录制：`GAMEDECK_SHOT=1 GAMEDECK_SHOT_MODE=demo electron.exe .` 得到帧序列，再 `node scripts/make-demo-gif.cjs --w 720 --fps 6` 合成。</sub>
+
 ## 仓库
 
 代码托管：<https://github.com/yourancc/GameDeck>（私有仓库，默认分支 `master`）

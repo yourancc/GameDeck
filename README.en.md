@@ -4,6 +4,10 @@
 
 A NetEase Cloud Music–styled desktop game manager: cover wall, one-click launch, category filters, one-click removal, and CLI/SKILL based adding. The UI ships with 简体中文 / English (Folders → Language, applied instantly).
 
+![GameDeck demo: scrolling the cover wall, selecting, filtering by category, game detail, list view, switching languages](docs/demo.gif)
+
+<sub>The animation is recorded from the real app (wall → category → detail → list → language switch), not a mockup. Re-record with `GAMEDECK_SHOT=1 GAMEDECK_SHOT_MODE=demo electron.exe .` to dump frames, then `node scripts/make-demo-gif.cjs --w 720 --fps 6`.</sub>
+
 ## Repository
 
 Source: <https://github.com/yourancc/GameDeck> (private, default branch `master`)

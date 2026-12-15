@@ -123,6 +123,95 @@ function createWindow() {
           app.exit(0);
           return;
         }
+        if (process.env.GAMEDECK_SHOT_MODE === 'demo') {
+          /* 录 README 用的操作演示：真实鼠标事件驱动界面，按 110ms 抽帧存 JPG，
+             再由 scripts/make-demo-gif.cjs 合成 GIF。 */
+          mainWin.setContentSize(1280, 800);
+          await new Promise((r) => setTimeout(r, 500));
+          const outDir = path.join(store.DATA_DIR, 'demo-src');
+          fs.rmSync(outDir, { recursive: true, force: true });
+          fs.mkdirSync(outDir, { recursive: true });
+
+          const wc = mainWin.webContents;
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const rect = (sel, i = 0) => wc.executeJavaScript(
+            `(()=>{const e=document.querySelectorAll(${JSON.stringify(sel)})[${i}];if(!e)return null;`
+            + `const r=e.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+          const move = async (sel, i = 0) => {
+            const p = await rect(sel, i);
+            if (p) wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+          };
+          const click = async (sel, i = 0, count = 1) => {
+            const p = await rect(sel, i);
+            if (!p) return;
+            wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+            for (let cc = 1; cc <= count; cc++) {
+              wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: cc });
+              wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: cc });
+              await wait(60);
+            }
+          };
+          const wheel = (dy, times = 1) => {
+            for (let k = 0; k < times; k++) {
+              wc.sendInputEvent({ type: 'mouseWheel', x: 820, y: 430, deltaX: 0, deltaY: dy, canScroll: true });
+            }
+          };
+
+          let frame = 0;
+          let recording = true;
+          let busy = false;
+          const loop = setInterval(async () => {
+            frame += 1;
+            if (!recording || busy) return;
+            busy = true;
+            try {
+              const img = await wc.capturePage();
+              fs.writeFileSync(path.join(outDir, `f${String(frame).padStart(4, '0')}.jpg`), img.toJPEG(85));
+            } catch { /* 抓帧失败就跳过这一帧 */ }
+            busy = false;
+          }, 110);
+
+          try {
+            await wait(900);                                   // 首屏缩略图就位
+            await move('.card', 0); await wait(600);           // hover 出红键
+
+            for (let i = 0; i < 5; i++) { wheel(320, 2); await wait(140); }   // 往下滚
+            await wait(350);
+            for (let i = 0; i < 6; i++) { wheel(-320, 2); await wait(120); }  // 滚回顶部
+            await wait(300);
+
+            await move('.card', 1);
+            await click('.card', 1); await wait(650);          // 选中第 2 张
+            await click('.tag-item', 1); await wait(900);      // 点分类「动作」
+            await click('.nav-item', 0); await wait(700);      // 回封面墙
+
+            await move('.card', 2);
+            await click('.card', 2, 2); await wait(1100);      // 双击进详情
+            await wc.executeJavaScript(`(()=>{const m=document.querySelector('.main');if(m)m.scrollTop=260;})();`);
+            await wait(1200);                                  // 看资料卡
+            await wc.executeJavaScript(`(()=>{__gd.goBack();})();`); await wait(800);
+
+            await click('.nav-item', 3); await wait(1000);     // 列表视图
+            await wc.executeJavaScript(`__gd.setView('settings'); void 0;`); await wait(1100);
+            await click('.lang-btn', 1); await wait(1400);     // 切英文
+            await wc.executeJavaScript(`__gd.layout='grid'; void 0;`); await wait(1500);  // 英文封面墙
+            await move('.card', 1); await wait(700);
+            await wc.executeJavaScript(`__gd.setView('settings'); void 0;`); await wait(700);
+            await click('.lang-btn', 0); await wait(600);      // 切回中文
+            await wc.executeJavaScript(`__gd.layout='grid'; void 0;`); await wait(700);
+            await move('.card', 0); await wait(1400);          // 中文封面墙收尾
+          } catch (e) {
+            console.log('[demo] 脚本异常 ' + e.message);
+          }
+
+          recording = false;
+          await wait(200);
+          clearInterval(loop);
+          const n = fs.readdirSync(outDir).filter((f) => f.endsWith('.jpg')).length;
+          console.log('[demo] frames =', n, '->', outDir);
+          app.exit(0);
+          return;
+        }
         if (process.env.GAMEDECK_SHOT_MODE === 'steam') {
           const n = await mainWin.webContents.executeJavaScript(
             `(()=>{const g=__gd.games.find(x=>x.steam);if(g)__gd.select(g);return g?g.name:''})()`);
