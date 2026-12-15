@@ -2,14 +2,27 @@
 
 网易云音乐风格的桌面游戏管理器：封面墙、一键启动、分类筛选、一键删除、CLI/SKILL 添加。
 
-## 快速开始
+## 仓库
+
+代码托管：<https://github.com/yourancc/GameDeck>（私有仓库，默认分支 `master`）
 
 ```powershell
-cd "C:\Users\Administrator\DoubaoWork\chats\2026-12-14\new-chat-2\GameDeck"
+git clone https://github.com/yourancc/GameDeck.git
+cd GameDeck
+npm install          # 第一次需要；Electron 二进制走 npmmirror 镜像更快
 npm start
 ```
 
-首次打开已经有 52 款游戏（来自 `D:\游戏快捷方式\游戏清单.md` 的导入）。关窗是缩到托盘，托盘右键可退出。
+仓库里**只有代码**：`data/`（游戏库、封面缓存、RAWG key）、`node_modules/`、`dist/` 都在 `.gitignore` 里，不会上传。换机器后从零开始扫目录即可重建游戏库。
+
+## 快速开始
+
+```powershell
+npm start            # 开发运行
+npm run pack:win     # 打包单文件 exe（产物在 dist/）
+```
+
+关窗是缩到托盘，托盘右键可退出。首次运行游戏库为空，到「目录管理」加扫描目录、点扫描即可批量导入。
 
 ## 功能
 
