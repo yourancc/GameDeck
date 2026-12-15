@@ -165,6 +165,7 @@ function readConfig() {
       .filter((r) => r && r.path);
     cfg.depth = Number(cfg.depth) || 3;
     cfg.rawgKey = String(cfg.rawgKey || '').trim();
+    cfg.ui = cfg.ui && typeof cfg.ui === 'object' ? cfg.ui : { lang: 'zh-CN' };
     return cfg;
   } catch {
     return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
@@ -173,11 +174,13 @@ function readConfig() {
 
 function writeConfig(cfg) {
   ensureDirs();
+  const ui = cfg.ui && typeof cfg.ui === 'object' ? cfg.ui : {};
   const out = {
     version: 1,
     scanRoots: (cfg.scanRoots || []).map((r) => ({ path: String(r.path), enabled: r.enabled !== false })),
     depth: Math.min(5, Math.max(1, Number(cfg.depth) || 3)),
     rawgKey: String(cfg.rawgKey || '').trim(),
+    ui: { lang: String(ui.lang || 'zh-CN') },
     updatedAt: new Date().toISOString(),
   };
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(out, null, 2), 'utf8');

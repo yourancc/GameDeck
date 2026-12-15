@@ -41,6 +41,9 @@ const app = createApp({
       toast: '', toastTimer: null,
       dragging: false, dropBusy: false, dragDepth: 0, dropCount: 0,
       searchFocused: false, maximized: false,
+      lang: (window.GDI18N && window.GDI18N.getLang()) || 'zh-CN',
+      locales: (window.GDI18N && window.GDI18N.locales) || [{ code: 'zh-CN', label: '简体中文', short: '简' }],
+      liveSeconds: null,
       ready: false,
     };
   },
@@ -56,10 +59,10 @@ const app = createApp({
     isWall() { return ['wall', 'recent', 'favorite', 'tag', 'list'].includes(this.view); },
     current() { return this.games.find((g) => g.id === this.selectedId) || null; },
     pageTitle() {
-      if (this.view === 'recent') return '最近在玩';
-      if (this.view === 'favorite') return '收藏';
+      if (this.view === 'recent') return this.t('最近在玩');
+      if (this.view === 'favorite') return this.t('收藏');
       if (this.view === 'tag') return this.activeTag;
-      return '全部游戏';
+      return this.t('全部游戏');
     },
     topTags() { return (this.stats.tags || []).slice(0, 8); },
     baseList() {
@@ -447,12 +450,32 @@ const app = createApp({
     },
 
     /* ------------- 目录配置 ------------- */
+    /* ------------- 多语言 ------------- */
+    /** 模板里用它取文案；顺手续一下 this.lang，让语言切换能触发重渲染 */
+    t(key, vars) {
+      void this.lang;
+      const g = window.GDI18N;
+      return g ? g.t(key, vars) : key;
+    },
+    changeLang(code) {
+      this.lang = code;
+      if (window.GDI18N) window.GDI18N.setLang(code);
+      // Vue 重渲染后再跑一遍整页替换，保证新文案也是目标语言
+      this.$nextTick(() => { if (window.GDI18N) window.GDI18N.apply(document.body); });
+      this.saveConfig();
+    },
     async loadConfig() {
       const r = await api.config.get().catch(() => null);
       if (!r || !r.ok) return;
       this.configRoots = (r.roots || []).map((x) => ({ path: x.path, enabled: x.enabled !== false, exists: x.exists }));
       this.scanDepth = r.config.depth || 3;
       this.rawgKey = r.config.rawgKey || '';
+      // 语言：配置文件优先，其次 localStorage
+      const saved = (r.config.ui && r.config.ui.lang) || '';
+      if (saved && window.GDI18N && saved !== this.lang) {
+        this.lang = saved;
+        window.GDI18N.setLang(saved, { persist: false });
+      }
       this.$nextTick(() => { this.configLoaded = true; });
     },
     queueSaveConfig() {
@@ -465,6 +488,7 @@ const app = createApp({
         scanRoots: this.configRoots.map((r) => ({ path: r.path, enabled: r.enabled !== false })),
         depth: this.scanDepth,
         rawgKey: this.rawgKey,
+        ui: { lang: this.lang },
       };
       const r = await api.config.save(cfg).catch(() => null);
       if (r && r.ok) { this.scanMsg = '配置已保存'; setTimeout(() => { if (this.scanMsg === '配置已保存') this.scanMsg = ''; }, 1600); }
@@ -662,6 +686,10 @@ const app = createApp({
   },
 
   async mounted() {
+    if (window.GDI18N) {
+      window.GDI18N.init(this.lang);
+      this.lang = window.GDI18N.getLang();
+    }
     await this.load();
     this.loadConfig();
     this.loadDataInfo();
@@ -669,10 +697,17 @@ const app = createApp({
     api.onLibChanged && api.onLibChanged(() => { this.load(); });
 
     api.onPlayStart(({ id }) => this.patchGame({ id, playing: true }));
+    // 每 5 秒推一次正在玩的游戏，底部条显示「本次 xx:xx」
+    api.onPlayTick && api.onPlayTick(({ items }) => {
+      const cur = this.games.find((g) => g.id === (this.current && this.current.id));
+      const hit = (items || []).find((x) => cur && x.id === cur.id);
+      this.liveSeconds = hit ? hit.seconds : null;
+    });
     api.onPlayEnd(({ id, playSeconds, playCount, seconds }) => {
       this.patchGame({ id, playing: false, playSeconds, playCount, lastPlayedAt: new Date().toISOString() });
+      this.liveSeconds = null;
       const g = this.games.find((x) => x.id === id);
-      if (g) this.showToast(`${g.name} 结束，本次 ${this.fmtDur(seconds)}`);
+      if (g) this.showToast(`${g.name} · ${this.fmtDur(seconds)}`);
     });
     api.onFocusSearch(() => { this.$refs.searchInput && this.$refs.searchInput.focus(); });
     api.onWinState(({ maximized }) => { this.maximized = maximized; });

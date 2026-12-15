@@ -10,6 +10,7 @@ const path = require('path');
 const https = require('https');
 const { spawn, execFile } = require('child_process');
 const store = require('./scripts/store.cjs');
+const { createTracker } = require('./scripts/playtime.cjs');
 const meta = require('./scripts/meta.cjs');
 const steam = require('./scripts/steam.cjs');
 const coverSearch = require('./scripts/cover-search.cjs');
@@ -18,7 +19,7 @@ const { appIcon } = require('./scripts/png.cjs');
 const IS_DEV = !app.isPackaged;
 let mainWin = null;
 let tray = null;
-const sessions = new Map(); // id -> { timer, proc, startedAt, seen, miss }
+/* 游玩会话状态由 scripts/playtime.cjs 管理，见下方 playtime 实例 */
 
 /* ---------------------------------- 图标 ---------------------------------- */
 function iconPath() {
@@ -100,6 +101,25 @@ function createWindow() {
           await new Promise((r) => setTimeout(r, 1500));
           await grab('remove');
           console.log('[shot] uninstaller =', await mainWin.webContents.executeJavaScript(`__gd.uninstallerName`));
+          app.exit(0);
+          return;
+        }
+        if (process.env.GAMEDECK_SHOT_MODE === 'lang') {
+          await mainWin.webContents.executeJavaScript(`__gd.setView('settings'); void 0;`);
+          await new Promise((r) => setTimeout(r, 1200));
+          await grab('settings-zh');
+          console.log('[shot] zh nav =', await mainWin.webContents.executeJavaScript(
+            `[...document.querySelectorAll('.nav-item')].map(e=>e.textContent.trim()).slice(0,6).join(' | ')`));
+          await mainWin.webContents.executeJavaScript(`__gd.changeLang('en-US'); void 0;`);
+          await new Promise((r) => setTimeout(r, 1500));
+          await grab('settings-en');
+          console.log('[shot] en nav =', await mainWin.webContents.executeJavaScript(
+            `[...document.querySelectorAll('.nav-item')].map(e=>e.textContent.trim()).slice(0,6).join(' | ')`));
+          await mainWin.webContents.executeJavaScript(`__gd.setView('wall'); void 0;`);
+          await new Promise((r) => setTimeout(r, 1200));
+          await grab('wall-en');
+          await mainWin.webContents.executeJavaScript(`__gd.changeLang('zh-CN'); void 0;`);
+          await new Promise((r) => setTimeout(r, 800));
           app.exit(0);
           return;
         }
@@ -212,49 +232,30 @@ function hydrate(lib) {
 }
 
 /* ------------------------------ 游玩时长跟踪 ------------------------------ */
-function procRunning(exeName) {
-  return new Promise((resolve) => {
-    execFile('tasklist', ['/FI', `IMAGENAME eq ${exeName}`, '/NH'], { windowsHide: true, timeout: 8000 }, (err, stdout) => {
-      if (err) return resolve(false);
-      resolve(String(stdout).toLowerCase().includes(exeName.toLowerCase()));
-    });
-  });
+/* 具体判定逻辑在 scripts/playtime.cjs（纯 Node，可用 scripts/test-playtime.cjs 单独验证）：
+   收集游戏目录里的全部正常 exe 名（含启动器）→ 每次 tasklist 全量比对 → 命中开会话、
+   连续两 tick 未命中结算。谁启动的都算，退出时 flush 强制落盘。 */
+const PLAY_DEBUG = process.env.GAMEDECK_DEBUG_PLAY === '1';
+function playDebug(...args) {
+  try {
+    fs.appendFileSync(path.join(store.DATA_DIR, 'debug-play.log'),
+      new Date().toISOString() + ' ' + args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n');
+  } catch { /* 日志失败不影响主流程 */ }
 }
 
-function startSession(game) {
-  if (sessions.has(game.id)) return;
-  const exeName = game.exe ? path.basename(game.exe) : '';
-  const s = { startedAt: Date.now(), proc: exeName, seen: false, miss: 0, timer: null };
-  sessions.set(game.id, s);
-  send('play:start', { id: game.id });
+const playtime = createTracker({
+  readLib: store.readLib,
+  writeLib: store.writeLib,
+  send,
+  pathExists: store.pathExists,
+  findSteamDir: (g) => { try { return steam.findInstallDir(g.appid || g.steam); } catch { return ''; } },
+  debug: (...a) => { if (PLAY_DEBUG) playDebug(...a); },
+});
 
-  s.timer = setInterval(async () => {
-    if (s.exited) return;
-    const running = exeName ? await procRunning(exeName) : false;
-    if (running) { s.seen = true; s.miss = 0; return; }
-    s.miss++;
-    // 启动器型游戏（launcher 拉起别的进程）：90 秒内没见到进程就直接收尾，只记启动次数
-    if (!s.seen && s.miss >= 18) return endSession(game.id, 0);
-    if (s.seen && s.miss >= 2) endSession(game.id, Math.round((Date.now() - s.startedAt) / 1000));
-  }, 5000);
-}
-
-function endSession(id, seconds) {
-  const s = sessions.get(id);
-  if (!s || s.exited) return;
-  s.exited = true;
-  clearInterval(s.timer);
-  sessions.delete(id);
-  const lib = store.readLib();
-  const g = lib.games.find((x) => x.id === id);
-  if (g) {
-    g.playCount = (g.playCount || 0) + 1;
-    g.playSeconds = (g.playSeconds || 0) + Math.max(0, seconds);
-    g.lastPlayedAt = new Date().toISOString();
-    store.writeLib(lib);
-  }
-  send('play:end', { id, seconds, playSeconds: g ? g.playSeconds : 0, playCount: g ? g.playCount : 0 });
-}
+/** 兼容老调用点：sessions.has(id) 判断是否在玩 */
+const sessions = { has: (id) => playtime.has(id), size: 0 };
+function startSession(game) { return playtime.markStart(game); }
+function flushSessions() { return playtime.flush(); }
 
 /* --------------------------------- 启动 ---------------------------------- */
 async function launchGame(id) {
@@ -550,6 +551,7 @@ function registerIpc() {
     if (!input || !input.name) return { ok: false, error: '缺少游戏名称' };
     const { game, created } = store.upsertGame(lib, { ...input, source: input.source || 'manual' });
     store.writeLib(lib);
+    playtime.clearCache(game.id);
     return { ok: true, created, id: game.id, data: hydrate(store.readLib()) };
   });
 
@@ -613,6 +615,7 @@ function registerIpc() {
     }
 
     if (added.length || linked.length) store.writeLib(lib);
+    playtime.clearCache();
     const data = hydrate(store.readLib());
     const pending = added.map((a) => a.id).concat(linked.map((l) => l.id));
     if (pending.length) {
@@ -632,6 +635,7 @@ function registerIpc() {
     if (p.sizeBytes !== undefined) p.sizeText = store.fmtSize(p.sizeBytes);
     Object.assign(g, p);
     store.writeLib(lib);
+    playtime.clearCache(id);
     return { ok: true, data: hydrate(store.readLib()) };
   });
 
@@ -1042,8 +1046,13 @@ if (!gotLock) {
     });
     if (!ok) globalShortcut.register('Control+Alt+G', () => showWindow(true));
     app.on('activate', () => showWindow(false));
+    // 游玩时长巡检：每 5 秒扫一次进程（一次 tasklist 覆盖全部游戏），启动 3 秒后开始
+    setTimeout(() => {
+      playtime.tick();
+      setInterval(() => playtime.tick(), 5000);
+    }, 3000);
   });
-  app.on('before-quit', () => { app.isQuitting = true; });
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('before-quit', () => { flushSessions(); app.isQuitting = true; });
+  app.on('will-quit', () => { flushSessions(); globalShortcut.unregisterAll(); });
   app.on('window-all-closed', (e) => { e.preventDefault && e.preventDefault(); });
 }

@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('gamedeck', {
   },
   onPlayStart: (cb) => on('play:start', cb),
   onPlayEnd: (cb) => on('play:end', cb),
+  onPlayTick: (cb) => on('play:tick', cb),
   onLibChanged: (cb) => on('lib:changed', cb),
   onFocusSearch: (cb) => on('app:focus-search', cb),
   onWinState: (cb) => on('win:state', cb),

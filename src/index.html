@@ -76,8 +76,8 @@
         <div class="nav-item" @click="openAdd()"><span class="ni">＋</span>手动添加</div>
       </nav>
       <div class="side-foot">
-        <div class="sf-line">{{ stats.count }} 款 · {{ stats.totalText }}</div>
-        <div class="sf-sub">累计游玩 {{ fmtDur(stats.totalSeconds) }}</div>
+        <div class="sf-line">{{ t('{n} 款', { n: stats.count }) }} · {{ stats.totalText }}</div>
+        <div class="sf-sub">{{ t('累计游玩') }} {{ fmtDur(stats.totalSeconds) }}</div>
       </div>
     </aside>
 
@@ -88,7 +88,7 @@
         <div class="page-head">
           <div class="ph-title">
             <h1>{{ pageTitle }}</h1>
-            <span class="ph-count">{{ filtered.length }} 款游戏</span>
+            <span class="ph-count">{{ t('{n} 款游戏', { n: filtered.length }) }}</span>
           </div>
           <div class="ph-tools">
             <div class="segmented">
@@ -303,6 +303,16 @@
         </div>
 
         <div class="doc-block">
+          <h3>语言 <span class="hint">改完立即生效，只影响界面文案，不影响游戏数据</span></h3>
+          <div class="row gap lang-row">
+            <button v-for="l in locales" :key="l.code" class="lang-btn"
+                    :class="{on: lang === l.code}" @click="changeLang(l.code)">
+              <b>{{ l.short }}</b><span>{{ l.label }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="doc-block">
           <h3>数据目录 <span class="hint">库文件、封面、资料缓存都存这里；默认在程序同级 data 目录，可以换成别的盘</span></h3>
           <div class="root-row">
             <div class="root-main">
@@ -481,6 +491,9 @@
     <div class="p-right">
       <div class="p-stat"><label>累计</label><b>{{ current && current.playSeconds ? fmtDur(current.playSeconds) : '—' }}</b></div>
       <div class="p-stat"><label>最近</label><b>{{ current ? relTime(current.lastPlayedAt) : '—' }}</b></div>
+      <div class="p-stat live-stat" v-if="liveSeconds !== null">
+        <label>本次</label><b class="live-time">{{ fmtDur(liveSeconds) }}</b>
+      </div>
     </div>
   </footer>
 
@@ -604,8 +617,8 @@
           <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
         </svg>
       </div>
-      <b v-if="dropBusy">正在入库 {{ dropCount || '' }} 个…</b>
-      <b v-else-if="dropCount > 1">松手加入 {{ dropCount }} 个</b>
+      <b v-if="dropBusy">{{ t('正在入库 {n} 个…', { n: dropCount || '' }) }}</b>
+      <b v-else-if="dropCount > 1">{{ t('松手加入 {n} 个', { n: dropCount }) }}</b>
       <b v-else>松手加入游戏库</b>
       <p>支持 exe、桌面快捷方式（.lnk）和整个游戏目录<br>一次可以拖多个，重复的会自动跳过</p>
     </div>
@@ -615,6 +628,7 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
