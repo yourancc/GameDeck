@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval';">
+<title>GameDeck</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" :class="{maxed: maximized}">
+
+  <!-- 顶部标题栏 -->
+  <header class="titlebar">
+    <div class="tb-left">
+      <div class="brand">
+        <span class="brand-mark">▶</span>
+        <span class="brand-name">GameDeck</span>
+      </div>
+      <div class="navs">
+        <button class="nav-round" :class="{disabled: !canBack}" @click="goBack" title="后退">‹</button>
+        <button class="nav-round" :class="{disabled: !canForward}" @click="goForward" title="前进">›</button>
+      </div>
+      <div class="search" :class="{focus: searchFocused}">
+        <span class="search-ico">⌕</span>
+        <input ref="searchInput" v-model="query" spellcheck="false"
+               placeholder="搜索游戏、分类或路径" @focus="searchFocused = true" @blur="searchFocused = false">
+        <button v-if="query" class="search-clear" @click="query = ''" title="清空">✕</button>
+        <kbd v-if="!query">Alt+Space</kbd>
+      </div>
+    </div>
+    <div class="tb-drag"></div>
+    <div class="tb-right">
+      <button class="tb-btn" @click="openAdd()">＋ 添加游戏</button>
+      <div class="winctl">
+        <button @click="minimize" title="最小化">—</button>
+        <button @click="maximize" :title="maximized ? '还原' : '最大化'">▢</button>
+        <button class="close" @click="closeWin" title="关闭到托盘">✕</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- 左侧导航 -->
+    <aside class="sidebar">
+      <nav class="nav-scroll">
+        <div class="nav-section">我的游戏库</div>
+        <div class="nav-item" :class="{active: view === 'wall'}" @click="setView('wall')">
+          <span class="ni">▦</span>封面墙<span class="badge">{{ stats.count }}</span>
+        </div>
+        <div class="nav-item" :class="{active: view === 'recent'}" @click="setView('recent')">
+          <span class="ni">◷</span>最近在玩
+        </div>
+        <div class="nav-item" :class="{active: view === 'favorite'}" @click="setView('favorite')">
+          <span class="ni">★</span>收藏
+        </div>
+        <div class="nav-item" :class="{active: view === 'list'}" @click="setView('list')">
+          <span class="ni">≡</span>全部列表
+        </div>
+
+        <div class="nav-section">我的分类</div>
+        <div class="nav-item tag-item" v-for="t in topTags" :key="t.name"
+             :class="{active: view === 'tag' && activeTag === t.name}" @click="pickTag(t.name)">
+          <span class="dot" :style="{background: tagColor(t.name)}"></span>
+          <span class="tag-label">{{ t.name }}</span>
+          <span class="badge">{{ t.n }}</span>
+        </div>
+
+        <div class="nav-section">工具</div>
+        <div class="nav-item" :class="{active: view === 'doctor'}" @click="setView('doctor')">
+          <span class="ni">✚</span>磁盘体检
+        </div>
+        <div class="nav-item" :class="{active: view === 'settings'}" @click="setView('settings')">
+          <span class="ni">⊞</span>目录管理
+        </div>
+        <div class="nav-item" @click="setView('settings')"><span class="ni">↻</span>扫描新游戏</div>
+        <div class="nav-item" @click="openAdd()"><span class="ni">＋</span>手动添加</div>
+      </nav>
+      <div class="side-foot">
+        <div class="sf-line">{{ stats.count }} 款 · {{ stats.totalText }}</div>
+        <div class="sf-sub">累计游玩 {{ fmtDur(stats.totalSeconds) }}</div>
+      </div>
+    </aside>
+
+    <!-- 内容区 -->
+    <main class="main" ref="mainEl">
+      <!-- 封面墙 / 最近 / 收藏 / 分类 -->
+      <section v-if="isWall" class="page">
+        <div class="page-head">
+          <div class="ph-title">
+            <h1>{{ pageTitle }}</h1>
+            <span class="ph-count">{{ filtered.length }} 款游戏</span>
+          </div>
+          <div class="ph-tools">
+            <div class="segmented">
+              <button :class="{on: layout === 'grid'}" @click="layout = 'grid'" title="封面墙">▦</button>
+              <button :class="{on: layout === 'list'}" @click="layout = 'list'" title="列表">≡</button>
+            </div>
+            <div class="select">
+              <select v-model="sort">
+                <option value="recent">按最近游玩</option>
+                <option value="added">按添加时间</option>
+                <option value="name">按名称</option>
+                <option value="size">按占用大小</option>
+                <option value="time">按累计时长</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="empty" v-if="!filtered.length">
+          <div class="empty-ico">◍</div>
+          <div class="empty-t">这里还没有游戏</div>
+          <div class="empty-s">用「＋ 添加游戏」或「扫描新游戏」把它填满</div>
+        </div>
+
+        <div class="grid" v-else-if="layout === 'grid'">
+          <div class="card" v-for="g in filtered" :key="g.id"
+               :class="{sel: g.id === selectedId}" @click="select(g)" @dblclick="launch(g)">
+            <div class="cover" :style="coverStyle(g)">
+              <img v-if="g.coverUrl" :src="g.thumbUrl || g.coverUrl" alt="" loading="lazy" decoding="async">
+              <span v-else class="cover-letter">{{ g.name.slice(0, 2) }}</span>
+              <div class="cover-mask"></div>
+              <button class="play-btn" :class="{live: g.playing}" @click.stop="launch(g)" :title="'启动 ' + g.name">
+                <span class="eq" v-if="g.playing"><i></i><i></i><i></i></span>
+                <span v-else>▶</span>
+              </button>
+              <span class="size-tag">{{ g.sizeText }}</span>
+              <span v-if="g.playing" class="state-tag running">运行中</span>
+              <span v-else-if="!g.exists" class="state-tag broken">已失效</span>
+              <span v-else-if="g.favorite" class="state-tag fav">★</span>
+              <div class="card-acts" @click.stop>
+                <button @click="launch(g)">启动</button>
+                <button @click="select(g)">详情</button>
+                <button @click="openFolder(g)">目录</button>
+              </div>
+              <span class="sel-flag" v-if="g.id === selectedId">已选中</span>
+            </div>
+            <div class="card-name" :title="g.name">{{ g.name }}</div>
+            <div class="card-sub">
+              <span class="cs-tag">{{ (g.tags || [])[0] || g.group }}</span>
+              <span class="cs-dot">·</span>{{ g.sizeText }}
+            </div>
+          </div>
+        </div>
+
+        <div class="list" v-else>
+          <div class="list-head">
+            <span class="col-idx">#</span>
+            <span class="col-name">游戏</span>
+            <span class="col-tags">分类</span>
+            <span class="col-size">占用</span>
+            <span class="col-time">累计</span>
+            <span class="col-last">最近游玩</span>
+            <span class="col-act"></span>
+          </div>
+          <div class="list-row" v-for="(g, i) in filtered" :key="g.id"
+               :class="{sel: g.id === selectedId, dead: !g.exists}" @click="select(g)">
+            <span class="col-idx">{{ i + 1 }}</span>
+            <span class="col-name">
+              <div class="mini-cover" :style="coverStyle(g)">
+                <img v-if="g.coverUrl" :src="g.thumbUrl || g.coverUrl" alt="" loading="lazy" decoding="async">
+                <span v-else>{{ g.name.slice(0, 1) }}</span>
+              </div>
+              <div class="rn">
+                <div class="rname">{{ g.name }}<em v-if="g.playing">运行中</em></div>
+                <div class="rpath">{{ g.dir || g.exe }}</div>
+              </div>
+            </span>
+            <span class="col-tags"><i v-for="t in (g.tags || []).slice(0, 2)" :key="t">{{ t }}</i></span>
+            <span class="col-size">{{ g.sizeText }}</span>
+            <span class="col-time">{{ g.playSeconds ? fmtDur(g.playSeconds) : '—' }}</span>
+            <span class="col-last">{{ relTime(g.lastPlayedAt) }}</span>
+            <span class="col-act"><button class="mini-play" @click.stop="launch(g)">▶</button></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 详情页 -->
+      <section v-else-if="view === 'detail' && current" class="page detail">
+        <div class="d-head">
+          <div class="d-cover" :style="coverStyle(current)">
+            <img v-if="current.coverUrl" :src="current.coverUrl" alt="">
+            <span v-else class="cover-letter">{{ current.name.slice(0, 2) }}</span>
+          </div>
+          <div class="d-info">
+            <div class="d-kicker">{{ current.group }} · {{ (current.tags || [])[0] || '未分类' }}<span v-if="current.steam" class="steam-badge">Steam</span></div>
+            <h1>{{ current.name }}</h1>
+            <div class="d-tags">
+              <span class="chip" v-for="t in current.tags" :key="t" @click="pickTag(t)">{{ t }}</span>
+            </div>
+            <p class="d-desc">{{ current.desc || '暂无简介，可在「编辑信息」里补一句。' }}</p>
+            <div class="d-raw" v-if="current.meta && current.meta.descRaw">
+              <button class="raw-toggle" :class="{ on: showRaw }" @click="showRaw = !showRaw">
+                <span class="raw-caret">{{ showRaw ? '收起 ↑' : '展开 ↓' }}</span>简介原文（抓取源语言）
+              </button>
+              <p class="raw-body" v-if="showRaw">{{ current.meta.descRaw }}</p>
+            </div>
+            <div class="d-src" v-if="current.meta && current.meta.source">
+              资料源 <b>{{ srcName(current.meta.source) }}</b>
+              <span v-if="current.meta.title">· {{ current.meta.title }}</span>
+              <span v-if="current.meta.released">· {{ String(current.meta.released).slice(0, 4) }}</span>
+              <span v-if="current.meta.rating">· {{ ratingText(current) }}</span>
+            </div>
+            <div class="d-meta">
+              <div><label>占用</label><b>{{ current.sizeText }}</b></div>
+              <div><label>累计游玩</label><b>{{ current.playSeconds ? fmtDur(current.playSeconds) : '—' }}</b></div>
+              <div><label>启动次数</label><b>{{ current.playCount || 0 }}</b></div>
+              <div><label>最近游玩</label><b>{{ relTime(current.lastPlayedAt) }}</b></div>
+            </div>
+            <div class="d-path">
+              <label>{{ current.steam ? 'Steam' : '启动文件' }}</label>
+              <code :title="current.steam ? 'steam://rungameid/' + current.steam : current.exe">
+                {{ current.steam ? 'steam://rungameid/' + current.steam : (current.exe || '（未设置）') }}
+              </code>
+              <button @click="openFolder(current)">打开目录</button>
+              <button v-if="current.steam" @click="openSteamStore(current)">商店页</button>
+            </div>
+          </div>
+        </div>
+        <div class="d-section d-card" v-if="current.meta">
+          <div class="dc-head">
+            <h3>资料卡 <span class="dc-src">{{ srcName(current.meta.source) }}</span></h3>
+            <div class="dc-acts">
+              <button class="btn-ghost sm" v-if="metaGenres(current).length" @click="importGenres(current)">把类型导入标签</button>
+              <button class="btn-ghost sm" :disabled="metaBusy" @click="enrichDetail(current)">重新抓取</button>
+            </div>
+          </div>
+          <div class="dc-grid">
+            <div class="dc-cell" v-if="current.meta.title"><label>原名</label><b>{{ current.meta.title }}</b></div>
+            <div class="dc-cell" v-if="metaGenres(current).length">
+              <label>类型</label>
+              <span class="dc-chips"><span class="dc-chip" v-for="g in metaGenres(current)" :key="g">{{ g }}</span></span>
+            </div>
+            <div class="dc-cell" v-if="mf(current, 'developers').length"><label>开发商</label><b>{{ mf(current, 'developers').join(' / ') }}</b></div>
+            <div class="dc-cell" v-if="mf(current, 'publishers').length"><label>发行商</label><b>{{ mf(current, 'publishers').join(' / ') }}</b></div>
+            <div class="dc-cell" v-if="mf(current, 'platforms').length"><label>平台</label><b>{{ mf(current, 'platforms').join(' / ') }}</b></div>
+            <div class="dc-cell" v-if="current.meta.released"><label>发售</label><b>{{ current.meta.released }}</b></div>
+            <div class="dc-cell" v-if="current.meta.rating"><label>{{ current.meta.source === 'steam' ? 'Metacritic 折算' : 'RAWG 评分' }}</label><b>{{ ratingText(current) }}<em v-if="mf(current,'ratingsCount')[0]"> · {{ mf(current,'ratingsCount')[0] }} 人评分</em></b></div>
+            <div class="dc-cell" v-if="mf(current, 'reviewScore')[0]"><label>Steam 评测</label><b>{{ mf(current, 'reviewScore')[0] }}</b></div>
+            <div class="dc-cell" v-if="mf(current, 'price')[0]"><label>价格</label><b>{{ mf(current, 'price')[0] }}</b></div>
+            <div class="dc-cell" v-if="Number(mf(current, 'dlcCount')[0]) > 0"><label>DLC</label><b>{{ mf(current, 'dlcCount')[0] }} 个</b></div>
+            <div class="dc-cell" v-if="mf(current, 'metacritic')[0]"><label>Metacritic</label><b>{{ mf(current, 'metacritic')[0] }} 分</b></div>
+            <div class="dc-cell" v-if="mf(current, 'playtime')[0]"><label>平均时长</label><b>{{ mf(current, 'playtime')[0] }} 小时</b></div>
+            <div class="dc-cell" v-if="mf(current, 'stores').length"><label>商店</label><b>{{ mf(current, 'stores').join(' / ') }}</b></div>
+            <div class="dc-cell" v-if="mf(current, 'esrb')[0]"><label>分级</label><b>{{ mf(current, 'esrb')[0] }}</b></div>
+            <div class="dc-cell" v-if="mf(current, 'added')[0]"><label>收录人数</label><b>{{ Number(mf(current, 'added')[0]).toLocaleString() }}</b></div>
+            <div class="dc-cell dc-wide" v-if="mf(current, 'tags').length">
+              <label>标签</label>
+              <span class="dc-chips sm"><span class="dc-chip" v-for="t in mf(current, 'tags')" :key="t">{{ t }}</span></span>
+            </div>
+            <div class="dc-cell dc-wide" v-if="mf(current, 'website')[0] || mf(current, 'redditUrl')[0] || mf(current, 'metacriticUrl')[0] || current.steam">
+              <label>链接</label>
+              <div class="dc-links">
+                <a v-if="current.steam" @click="openSteamStore(current)">Steam 商店</a>
+                <a v-if="mf(current, 'website')[0]" @click="openExternal(mf(current, 'website')[0])">官网</a>
+                <a v-if="mf(current, 'metacriticUrl')[0]" @click="openExternal(mf(current, 'metacriticUrl')[0])">Metacritic 页面</a>
+                <a v-if="mf(current, 'redditUrl')[0]" @click="openExternal(mf(current, 'redditUrl')[0])">Reddit</a>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="d-section" v-else-if="!current.desc">
+          <h3>还没资料</h3>
+          <p class="dc-empty">点上面「补全资料」，会按 RAWG → Bangumi → VNDB 的顺序抓简介、分类、封面。</p>
+        </div>
+        <div class="d-actions">
+          <button class="btn-primary lg" @click="launch(current)">▶ 启动游戏</button>
+          <button class="btn-ghost" @click="pickCover(current)">换封面</button>
+          <button class="btn-ghost" @click="fetchCover(current)">搜封面</button>
+          <button class="btn-ghost" :disabled="metaBusy" @click="enrichDetail(current)">补全资料</button>
+          <button class="btn-ghost" @click="measure(current)">重新统计大小</button>
+          <button class="btn-ghost" @click="toggleFav(current)">{{ current.favorite ? '取消收藏' : '加入收藏' }}</button>
+          <button class="btn-ghost" @click="openAdd(current)">编辑信息</button>
+          <button class="btn-danger" @click="askRemove(current)">移除</button>
+        </div>
+        <div class="d-section" v-if="sameTag.length">
+          <h3>同类游戏</h3>
+          <div class="strip">
+            <div class="card sm" v-for="g in sameTag" :key="g.id" @click="select(g)">
+              <div class="cover" :style="coverStyle(g)">
+                <img v-if="g.coverUrl" :src="g.thumbUrl || g.coverUrl" alt="" loading="lazy" decoding="async">
+                <span v-else class="cover-letter">{{ g.name.slice(0, 2) }}</span>
+              </div>
+              <div class="card-name">{{ g.name }}</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 目录管理 -->
+      <section v-else-if="view === 'settings'" class="page settings">
+        <div class="page-head">
+          <div class="ph-title">
+            <h1>目录管理</h1>
+            <span class="ph-count">游戏装在哪些目录，扫描就只看这里</span>
+          </div>
+          <div class="ph-tools">
+            <button class="btn-ghost" @click="addRoot">＋ 添加目录</button>
+            <button class="btn-primary" :disabled="scanning" @click="scanRoots">
+              {{ scanning ? '扫描中…' : '扫描这些目录' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="doc-block">
+          <h3>数据目录 <span class="hint">库文件、封面、资料缓存都存这里；默认在程序同级 data 目录，可以换成别的盘</span></h3>
+          <div class="root-row">
+            <div class="root-main">
+              <b>{{ dataDir }}</b>
+              <span class="root-state" v-if="dataCustom">自定义</span>
+              <span class="root-state" v-else>默认</span>
+            </div>
+            <button class="mini-btn" @click="openDataDir">打开</button>
+            <button class="mini-btn" @click="changeDataDir">更改…</button>
+            <button class="mini-btn danger" v-if="dataCustom" @click="restoreDataDir">恢复默认</button>
+          </div>
+          <div class="hint" style="margin-top:10px">
+            点「更改…」会把现有库、封面、缓存一起搬到新目录，并自动重启生效。程序本体不携带数据，换电脑时拷 exe + data 目录即可。
+          </div>
+        </div>
+
+        <div class="doc-block">
+          <h3>扫描目录 <span class="hint">取消勾选就跳过；目录不存在会标灰。改动自动保存</span></h3>
+          <div class="root-row" v-for="(r, i) in configRoots" :key="r.path">
+            <input type="checkbox" v-model="r.enabled">
+            <div class="root-main">
+              <b :class="{dead: r.exists === false}">{{ r.path }}</b>
+              <span class="root-state" v-if="r.exists === false">目录不存在</span>
+            </div>
+            <button class="mini-btn" @click="openRoot(r)">打开</button>
+            <button class="mini-btn danger" @click="removeRoot(i)">移除</button>
+          </div>
+          <div class="doc-none" v-if="!configRoots.length">
+            还没有配置目录。点右上「＋ 添加目录」，选中你的游戏根目录（比如 D:\game）。
+          </div>
+        </div>
+
+        <div class="doc-block">
+          <h3>扫描深度 <span class="hint">从每个目录往下钻几层去找 exe，太深会变慢</span></h3>
+          <div class="row gap">
+            <select v-model.number="scanDepth" class="depth-select">
+              <option :value="1">1 层 · 只看直接子目录</option>
+              <option :value="2">2 层</option>
+              <option :value="3">3 层 · 推荐</option>
+              <option :value="4">4 层 · 较慢</option>
+              <option :value="5">5 层 · 很慢</option>
+            </select>
+            <span class="hint" v-if="scanMsg">{{ scanMsg }}</span>
+          </div>
+        </div>
+
+        <div class="doc-block">
+          <h3>资料源 <span class="hint">默认先查 RAWG（rawg.io，需 key）；没 key 或没命中则用 Bangumi 中文条目、再退 VNDB。结果缓存到 data\meta，7 天内不重复请求</span></h3>
+          <div class="row gap">
+            <input class="txt-input grow" v-model.trim="rawgKey" placeholder="RAWG API key（rawg.io/apidocs 免费申请，可留空）" spellcheck="false">
+            <button class="btn-ghost" @click="saveConfig">保存</button>
+          </div>
+          <div class="row gap" style="margin-top:12px">
+            <button class="btn-primary" :disabled="metaBusy" @click="enrichAll">
+              {{ metaBusy ? '补全中 ' + metaDone + '/' + metaTotal : '一键补全资料（简介 + 封面）' }}
+            </button>
+            <button class="btn-ghost" :disabled="metaBusy" @click="enrichAll(true)">强制重抓</button>
+            <span class="hint" v-if="metaMsg">{{ metaMsg }}</span>
+          </div>
+        </div>
+
+        <div class="doc-block" v-if="scanFound.length">
+          <h3>扫描结果 <span class="hint">已收录的不会重复出现，勾选后批量入库</span></h3>
+          <div class="scan-list">
+            <label class="scan-item" v-for="(f, i) in scanFound" :key="i">
+              <input type="checkbox" v-model="f._sel">
+              <div class="si-main"><b>{{ f.name }}</b><code>{{ f.exe }}</code></div>
+              <span class="mono">{{ f.sizeText }}</span>
+            </label>
+          </div>
+          <div class="row gap" style="margin-top:12px">
+            <button class="btn-primary" :disabled="!scanFound.filter(f => f._sel).length" @click="importScan">
+              导入 {{ scanFound.filter(f => f._sel).length }} 项
+            </button>
+            <button class="btn-ghost" @click="scanFound = []">清空结果</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 磁盘体检 -->
+      <section v-else-if="view === 'doctor'" class="page doctor">
+        <div class="page-head">
+          <div class="ph-title"><h1>磁盘体检</h1><span class="ph-count">只读诊断，动手前都需你确认</span></div>
+          <button class="btn-ghost" @click="runDoctor">重新体检</button>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat"><div class="stat-n">{{ deadGames.length }}</div><div class="stat-l">启动文件失效</div></div>
+          <div class="stat"><div class="stat-n">{{ dupGroups.length }}</div><div class="stat-l">疑似重复安装</div></div>
+          <div class="stat"><div class="stat-n">{{ stats.missing }}</div><div class="stat-l">目录不可达</div></div>
+          <div class="stat"><div class="stat-n">{{ noCover.length }}</div><div class="stat-l">未配封面</div></div>
+        </div>
+
+        <div class="doc-block">
+          <h3>启动文件失效 <span class="hint">路径不存在，或 exe 已被删除</span></h3>
+          <div class="doc-row" v-for="g in deadGames" :key="g.id">
+            <div class="dr-main"><b>{{ g.name }}</b><code>{{ g.exe || g.dir }}</code></div>
+            <div class="dr-act">
+              <button class="mini-btn" @click="select(g)">查看</button>
+              <button class="mini-btn danger" @click="askRemove(g)">移除</button>
+            </div>
+          </div>
+          <div class="doc-none" v-if="!deadGames.length">没有问题，路径都正常。</div>
+        </div>
+
+        <div class="doc-block">
+          <h3>疑似重复安装 <span class="hint">名称去掉括号后相同，可能占了两份空间</span></h3>
+          <div class="doc-row" v-for="(grp, i) in dupGroups" :key="i">
+            <div class="dr-main">
+              <b>{{ grp[0].name }}</b>
+              <div class="dup-list">
+                <div class="dup-item" v-for="g in grp" :key="g.id">
+                  <span>{{ g.name }}</span><span class="mono">{{ g.sizeText }}</span>
+                  <button class="mini-btn" @click="openFolder(g)">定位</button>
+                  <button class="mini-btn danger" @click="askRemove(g)">移除</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="doc-none" v-if="!dupGroups.length">没有发现重复。</div>
+        </div>
+
+        <div class="doc-block">
+          <h3>残骸目录 <span class="hint">清单里记录的无 exe / 空壳目录</span></h3>
+          <div class="doc-row" v-for="b in brokenList" :key="b.name">
+            <div class="dr-main"><b>{{ b.name }}</b><code>{{ b.path }}</code><span class="hint">{{ cleanText(b.reason) }}</span></div>
+            <div class="dr-act"><button class="mini-btn" @click="openPath(b.path)">定位</button></div>
+          </div>
+          <div class="doc-none" v-if="!brokenList.length">没有残骸记录。</div>
+        </div>
+
+        <div class="doc-block">
+          <h3>未配封面 <span class="hint">可以从资料源 / 百度图片批量抓，抓不到保留渐变占位</span></h3>
+          <div class="doc-row compact">
+            <div class="dr-main"><b>{{ noCover.length }} 款</b><span class="hint">{{ noCoverNames }}</span></div>
+            <div class="dr-act"><button class="mini-btn" @click="fetchAllCovers" :disabled="fetching">批量抓取</button></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 底部常驻条 -->
+  <footer class="player" v-if="isWall || view === 'detail'">
+    <div class="p-left">
+      <template v-if="current">
+        <div class="p-cover" :style="coverStyle(current)">
+          <img v-if="current.coverUrl" :src="current.coverUrl" alt="">
+          <span v-else>{{ current.name.slice(0, 1) }}</span>
+        </div>
+        <div class="p-info">
+          <div class="p-name">{{ current.name }}</div>
+          <div class="p-sub">{{ (current.tags || []).join(' · ') || '未分类' }}</div>
+        </div>
+      </template>
+      <template v-else>
+        <div class="p-cover empty-c">◍</div>
+        <div class="p-info"><div class="p-name">未选中游戏</div><div class="p-sub">点一张封面开始</div></div>
+      </template>
+    </div>
+
+    <div class="p-center">
+      <button class="p-play" :class="{live: current && current.playing}" :disabled="!current" @click="launch(current)">
+        <span v-if="current && current.playing" class="eq"><i></i><i></i><i></i></span>
+        <span v-else class="pp-ico">▶</span>
+        <span class="pp-txt">{{ current && current.playing ? '运行中' : '开始游戏' }}</span>
+      </button>
+      <div class="p-actions">
+        <button :disabled="!current" @click="openFolder(current)">打开目录</button>
+        <button :disabled="!current" @click="pickCover(current)">封面</button>
+        <button :disabled="!current" @click="select(current)">详情</button>
+        <button class="danger" :disabled="!current" @click="askRemove(current)">移除</button>
+      </div>
+    </div>
+
+    <div class="p-right">
+      <div class="p-stat"><label>累计</label><b>{{ current && current.playSeconds ? fmtDur(current.playSeconds) : '—' }}</b></div>
+      <div class="p-stat"><label>最近</label><b>{{ current ? relTime(current.lastPlayedAt) : '—' }}</b></div>
+    </div>
+  </footer>
+
+  <!-- 弹窗：添加 / 编辑 -->
+  <div class="mask" v-if="modal === 'add'" @click.self="closeModal">
+    <div class="dialog">
+      <div class="dg-head">
+        <h2>{{ editingId ? '编辑游戏信息' : '添加游戏' }}</h2>
+        <button class="dg-x" @click="closeModal">✕</button>
+      </div>
+      <div class="dg-body">
+        <div class="field"><label>游戏名称</label><input v-model="form.name" placeholder="例如：逸剑风云决"></div>
+        <div class="drop-tip">也可以把 exe / 桌面快捷方式 / 游戏目录 / steam:// 链接直接拖进窗口，一步入库。</div>
+        <div class="field">
+          <label>Steam 链接 / AppID（选填）</label>
+          <input v-model="form.steamLink" placeholder="steam://rungameid/2949580 或 2949580">
+        </div>
+        <div class="field">
+          <label>启动文件</label>
+          <div class="row">
+            <input v-model="form.exe" placeholder="D:\game\xxx\xxx.exe">
+            <button class="btn-ghost sm" @click="pickExe">浏览…</button>
+          </div>
+        </div>
+        <div class="field"><label>目录（留空自动从启动文件推断）</label><input v-model="form.dir" placeholder="D:\game\xxx"></div>
+        <div class="field"><label>分类（逗号或斜杠分隔）</label><input v-model="form.tagsText" placeholder="动作, Roguelike, 国产"></div>
+        <div class="field"><label>简介</label><textarea v-model="form.desc" rows="3" placeholder="一句话说明这游戏是干嘛的"></textarea></div>
+        <div class="field">
+          <label>封面</label>
+          <div class="row">
+            <button class="btn-ghost sm" @click="pickCoverForm">选择本地图片</button>
+            <button class="btn-ghost sm" @click="fetchCoverForm">自动搜一张</button>
+            <span class="hint" v-if="form.coverPreview">已选：{{ form.coverPreview }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="dg-foot">
+        <button class="btn-ghost" @click="closeModal">取消</button>
+        <button class="btn-primary" @click="submitForm">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：移除 / 卸载 -->
+  <div class="mask" v-if="modal === 'remove' && pendingRemove" @click.self="closeModal">
+    <div class="dialog small">
+      <div class="dg-head"><h2>删除「{{ pendingRemove.name }}」</h2><button class="dg-x" @click="closeModal">✕</button></div>
+      <div class="dg-body">
+        <p class="warn-line">
+          占用 <b>{{ pendingRemove.sizeText }}</b>
+          <br><span class="mono">{{ pendingRemove.dir || pendingRemove.exe || '（未记录目录）' }}</span>
+        </p>
+
+        <div class="radio-card" :class="{on: removeMode === 'uninstall'}" @click="removeMode = 'uninstall'">
+          <div class="rc-t">
+            ① 运行卸载程序
+            <span class="rc-badge ok" v-if="uninstallerName">{{ uninstallerName }}</span>
+            <span class="rc-badge warn" v-else-if="uninstallerChecked">未找到</span>
+          </div>
+          <div class="rc-s" v-if="!uninstallerChecked">正在检查目录里的卸载程序…</div>
+          <div class="rc-s" v-else-if="uninstallerName">在目录里找到卸载程序，确认后启动它；卸载完成会自动从库里移除。</div>
+          <div class="rc-s" v-else>这个目录里没有卸载程序 —— 确认后会打开安装目录，你自己删完再回来刷新库。</div>
+        </div>
+
+        <div class="radio-card danger" :class="{on: removeMode === 'bin'}" @click="removeMode = 'bin'">
+          <div class="rc-t">② 整个目录移入回收站</div>
+          <div class="rc-s">不跑卸载程序，直接把游戏目录扔进回收站，清空回收站后不可恢复。</div>
+        </div>
+
+        <div class="radio-card" :class="{on: removeMode === 'lib'}" @click="removeMode = 'lib'">
+          <div class="rc-t">③ 只从库里移除</div>
+          <div class="rc-s">磁盘文件完全不动，之后还能重新加回来。</div>
+        </div>
+      </div>
+      <div class="dg-foot">
+        <button class="btn-ghost" @click="closeModal">取消</button>
+        <button :class="removeMode === 'bin' ? 'btn-danger' : 'btn-primary'" :disabled="removing" @click="confirmRemove">
+          {{ removing ? '处理中…' : removeBtnText }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：扫描 -->
+  <div class="mask" v-if="modal === 'scan'" @click.self="closeModal">
+    <div class="dialog wide">
+      <div class="dg-head">
+        <h2>扫描新游戏</h2>
+        <button class="dg-x" @click="closeModal">✕</button>
+      </div>
+      <div class="dg-body">
+        <div class="row gap">
+          <button class="btn-ghost sm" @click="scanRoots" :disabled="scanning">{{ scanning ? '扫描中…' : '扫描已配置目录' }}</button>
+          <button class="btn-ghost sm" @click="scanPick" :disabled="scanning">临时挑选目录</button>
+          <button class="btn-ghost sm" @click="setView('settings')">去配置目录</button>
+          <span class="hint" v-if="scanMsg">{{ scanMsg }}</span>
+        </div>
+        <div class="scan-list" v-if="scanFound.length">
+          <label class="scan-item" v-for="(f, i) in scanFound" :key="i">
+            <input type="checkbox" v-model="f._sel">
+            <div class="si-main"><b>{{ f.name }}</b><code>{{ f.exe }}</code></div>
+          </label>
+        </div>
+        <div class="doc-none" v-else>还没扫描。默认只看「目录管理」里勾选的目录。</div>
+      </div>
+      <div class="dg-foot">
+        <button class="btn-ghost" @click="closeModal">取消</button>
+        <button class="btn-primary" :disabled="!scanFound.filter(f => f._sel).length" @click="importScan">
+          导入 {{ scanFound.filter(f => f._sel).length }} 项
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 拖拽入库：拖 exe / 快捷方式 / 游戏目录到窗口任意位置 -->
+  <div class="drop-mask" :class="{ show: dragging || dropBusy, busy: dropBusy }">
+    <div class="drop-box">
+      <div class="drop-icon">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"></path>
+          <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
+        </svg>
+      </div>
+      <b v-if="dropBusy">正在入库 {{ dropCount || '' }} 个…</b>
+      <b v-else-if="dropCount > 1">松手加入 {{ dropCount }} 个</b>
+      <b v-else>松手加入游戏库</b>
+      <p>支持 exe、桌面快捷方式（.lnk）和整个游戏目录<br>一次可以拖多个，重复的会自动跳过</p>
+    </div>
+  </div>
+
+  <div class="toast" v-if="toast">{{ toast }}</div>
+</div>
+
+<script src="vendor/vue.global.prod.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

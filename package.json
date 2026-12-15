@@ -1,0 +1,57 @@
+{
+  "name": "gamedeck",
+  "version": "1.0.0",
+  "description": "GameDeck - 本机游戏库管理器",
+  "main": "main.js",
+  "author": "local",
+  "scripts": {
+    "start": "electron .",
+    "import:md": "node scripts/import-md.js",
+    "pack:win": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "vue": "3.5.47"
+  },
+  "build": {
+    "appId": "com.gamedeck.app",
+    "productName": "GameDeck",
+    "copyright": "GameDeck",
+    "asar": true,
+    "compression": "maximum",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "cli/**/*",
+      "scripts/**/*",
+      "src/**/*",
+      "package.json",
+      "!**/*.map",
+      "!node_modules/**/*"
+    ],
+    "extraResources": [],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "GameDeck-${version}-portable.exe",
+      "unpackDirName": "GameDeck",
+      "requestExecutionLevel": "user"
+    }
+  }
+}

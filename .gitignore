@@ -1,0 +1,14 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/icon.png
+
+# 本机数据（游戏库、封面、缓存、RAWG key、自定义数据目录指针）
+data/
+data-path.txt
+
+# 杂项
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
